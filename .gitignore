@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.DS_Store
+
+# training run outputs and job logs
+outputs/
+logs/
+
+# regenerable caches
+data/rare_class_cache/
+
+# large binaries — tracked with git-lfs or fetched separately (see README)
+checkpoints/
+weights_and_models/

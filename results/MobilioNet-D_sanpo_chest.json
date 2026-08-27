@@ -1,0 +1,181 @@
+{
+  "ckpt": "outputs/testing_output/week_21/0818_1853_job40146137_W21R8_finetune/best_combined.pt",
+  "backbone": "dinov3_convnext_tiny",
+  "taxonomy": "4safety_xwalk_v3",
+  "score_taxonomy": "4safety_xwalk_v3",
+  "remap_to": null,
+  "native_class_names": [
+    "safe_to_walk",
+    "not_safe_to_walk",
+    "obstacle",
+    "crosswalk"
+  ],
+  "class_names": [
+    "safe_to_walk",
+    "not_safe_to_walk",
+    "obstacle",
+    "crosswalk"
+  ],
+  "sessions": "/n/holylabs/pslade_lab/Lab/asassi/sanpo/_meta/real/splits/test_session_ids_chest.txt",
+  "root": "/n/holylabs/pslade_lab/Lab/asassi/sanpo/real",
+  "cameras": [
+    "camera_chest"
+  ],
+  "subset": 0,
+  "n_frames": 15287,
+  "checkpoint_step": 3000,
+  "eval_minutes": 6.15,
+  "segmentation": {
+    "mIoU": 0.7368440284422055,
+    "per_class_iou": {
+      "safe_to_walk": 0.9060059631305536,
+      "not_safe_to_walk": 0.5120910773134207,
+      "obstacle": 0.8978403814603767,
+      "crosswalk": 0.6314386918644714
+    },
+    "per_class_recall": {
+      "safe_to_walk": 0.9491086481519174,
+      "not_safe_to_walk": 0.7009526989557645,
+      "obstacle": 0.9507649633472505,
+      "crosswalk": 0.7144005041412188
+    },
+    "per_class_precision": {
+      "safe_to_walk": 0.9522672781901017,
+      "not_safe_to_walk": 0.6552445133916852,
+      "obstacle": 0.9416204157018758,
+      "crosswalk": 0.8446588170892588
+    },
+    "gt_pixels": {
+      "safe_to_walk": 1649313291,
+      "not_safe_to_walk": 250970675,
+      "obstacle": 1403707516,
+      "crosswalk": 166447013
+    },
+    "gt_share": {
+      "safe_to_walk": 0.47524636825468364,
+      "not_safe_to_walk": 0.07231670446301916,
+      "obstacle": 0.4044755491337414,
+      "crosswalk": 0.04796137814855583
+    },
+    "confusion": {
+      "labels": [
+        "safe_to_walk",
+        "not_safe_to_walk",
+        "obstacle",
+        "crosswalk"
+      ],
+      "counts": [
+        [
+          1565377508,
+          36833205,
+          31082335,
+          16020243
+        ],
+        [
+          21201327,
+          175918572,
+          48579160,
+          5271616
+        ],
+        [
+          34204795,
+          34329951,
+          1334595925,
+          576845
+        ],
+        [
+          23058959,
+          21396021,
+          3082203,
+          118909830
+        ]
+      ],
+      "recall_rownorm": [
+        [
+          0.9491086481519174,
+          0.02233244902650821,
+          0.018845622095941747,
+          0.009713280725632618
+        ],
+        [
+          0.0844773079563977,
+          0.7009526989557645,
+          0.19356508484507204,
+          0.021004908242765814
+        ],
+        [
+          0.024367465878839107,
+          0.02445662690317888,
+          0.9507649633472505,
+          0.0004109438707315435
+        ],
+        [
+          0.13853633408248667,
+          0.12854553899384183,
+          0.018517622782452697,
+          0.7144005041412188
+        ]
+      ],
+      "precision_colnorm": [
+        [
+          0.9522672781901017,
+          0.13719276601950353,
+          0.021930054374836312,
+          0.11379748421019927
+        ],
+        [
+          0.01289741921876925,
+          0.6552445133916852,
+          0.034274890232148685,
+          0.037446163489669525
+        ],
+        [
+          0.02080782869898013,
+          0.1278688871903496,
+          0.9416204157018758,
+          0.004097535210872419
+        ],
+        [
+          0.014027473892148928,
+          0.07969383339846163,
+          0.0021746396911391506,
+          0.8446588170892588
+        ]
+      ]
+    },
+    "binary": {
+      "safe_vs_rest": {
+        "positive_classes": [
+          "safe_to_walk"
+        ],
+        "iou": 0.9060059631305536,
+        "tp": 1565377508,
+        "fp": 78465081,
+        "fn": 83935783
+      },
+      "walkable_vs_rest": {
+        "positive_classes": [
+          "safe_to_walk",
+          "crosswalk"
+        ],
+        "iou": 0.9181421798707343,
+        "tp": 1723366540,
+        "fp": 61254583,
+        "fn": 92393764
+      }
+    }
+  },
+  "depth": {
+    "full_map": {
+      "abs_rel": 0.08431633066087249,
+      "delta_1.25": 0.9326296149475851
+    },
+    "obstacle_only": {
+      "min_depth_m": 0.0,
+      "max_depth_m": 10.0,
+      "abs_rel": 0.19623168767587731,
+      "delta_1.25": 0.7707273182390958,
+      "n_pixels_scored": 644084384
+    }
+  }
+}

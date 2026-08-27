@@ -1,0 +1,118 @@
+{
+  "ckpt": "outputs/testing_output/week_22/0807_1552_job37686165_W22R2_finetune/best.pt",
+  "backbone": "dinov3_convnext_tiny",
+  "taxonomy": "3safety",
+  "class_names": [
+    "safe_to_walk",
+    "not_safe_to_walk",
+    "obstacle"
+  ],
+  "sessions": "/n/holylabs/pslade_lab/Lab/asassi/sanpo/_meta/real/splits/test_session_ids_chest.txt",
+  "root": "/n/holylabs/pslade_lab/Lab/asassi/sanpo/real",
+  "cameras": [
+    "camera_chest"
+  ],
+  "subset": 0,
+  "n_frames": 15287,
+  "checkpoint_step": 7000,
+  "eval_minutes": 6.34,
+  "segmentation": {
+    "mIoU": 0.7747167449343749,
+    "per_class_iou": {
+      "safe_to_walk": 0.920122495357704,
+      "not_safe_to_walk": 0.5406150604786405,
+      "obstacle": 0.8634126789667804
+    },
+    "per_class_recall": {
+      "safe_to_walk": 0.9585145695086847,
+      "not_safe_to_walk": 0.6139109895425168,
+      "obstacle": 0.9529970028809476
+    },
+    "per_class_precision": {
+      "safe_to_walk": 0.9582850321354343,
+      "not_safe_to_walk": 0.8191052319031199,
+      "obstacle": 0.9018161470262626
+    },
+    "gt_pixels": {
+      "safe_to_walk": 1937612387,
+      "not_safe_to_walk": 294177951,
+      "obstacle": 1290334462
+    },
+    "gt_share": {
+      "safe_to_walk": 0.5501259884374341,
+      "not_safe_to_walk": 0.08352286409612743,
+      "obstacle": 0.36635114746643843
+    },
+    "confusion": {
+      "labels": [
+        "safe_to_walk",
+        "not_safe_to_walk",
+        "obstacle"
+      ],
+      "counts": [
+        [
+          1857229703,
+          25316351,
+          55066333
+        ],
+        [
+          34765148,
+          180599077,
+          78813726
+        ],
+        [
+          46081651,
+          14567936,
+          1229684875
+        ]
+      ],
+      "recall_rownorm": [
+        [
+          0.9585145695086847,
+          0.013065745847752984,
+          0.028419684643562305
+        ],
+        [
+          0.11817727291193214,
+          0.6139109895425168,
+          0.26791173754555114
+        ],
+        [
+          0.035712950678364504,
+          0.011290046440687871,
+          0.9529970028809476
+        ]
+      ],
+      "precision_colnorm": [
+        [
+          0.9582850321354343,
+          0.11482204616580505,
+          0.04038409292211969
+        ],
+        [
+          0.017937964762548882,
+          0.8191052319031199,
+          0.05779976005161776
+        ],
+        [
+          0.02377700310201687,
+          0.06607272193107504,
+          0.9018161470262626
+        ]
+      ]
+    }
+  },
+  "depth": {
+    "full_map": {
+      "abs_rel": 0.06884948463424992,
+      "delta_1.25": 0.9442418418312646
+    },
+    "obstacle_only": {
+      "min_depth_m": 0.0,
+      "max_depth_m": 10.0,
+      "abs_rel": 0.15373745131631789,
+      "delta_1.25": 0.8235795958855341,
+      "n_pixels_scored": 632209588
+    }
+  }
+}

@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using these metadata."
+title: "MobilioNet: joint segmentation and monocular depth for assistive navigation"
+abstract: >-
+  Training, evaluation and ONNX-export code for MobilioNet, a multi-task model
+  that predicts semantic segmentation and monocular depth from a single RGB
+  frame for assistive navigation. DINOv3 ConvNeXt-Tiny backbone with FPN heads,
+  480x480 input, deployed to a Unity/Sentis application. Trained on SANPO, with
+  a Mapillary Vistas segmentation pretrain.
+type: software
+authors:
+  - family-names: Sassi
+    given-names: Ambre
+    # orcid: "https://orcid.org/0000-0000-0000-0000"   # add yours if you have one
+version: 1.0.0
+date-released: 2026-08-26
+license: MIT
+repository-code: "https://github.com/ambresassi/MobilioNet"
+keywords:
+  - semantic segmentation
+  - monocular depth estimation
+  - multi-task learning
+  - assistive navigation
+  - DINOv3
+  - SANPO

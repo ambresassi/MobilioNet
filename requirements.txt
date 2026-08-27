@@ -1,0 +1,10 @@
+# Versions of the conda env `AS-master-thesis` this code was trained/exported with.
+torch==2.11.0            # +cu129 build
+torchvision==0.26.0      # +cu129 build
+numpy==2.4.3
+pillow==12.1.1
+matplotlib==3.10.8
+
+# ONNX export path only (export/export_onnx.py, export/patch_onnx.py)
+onnx==1.21.0
+onnxruntime==1.24.4
