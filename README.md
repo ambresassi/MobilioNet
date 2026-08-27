@@ -5,6 +5,8 @@ a single forward pass, small enough to run on a phone. It was built for an
 assistive navigation app: it tells you which parts of the scene are safe to walk
 on, and how far away things are.
 
+A demonstration video of MobilioNet in the navigation app is in the repository under : MobilioNet demonstration video 480.mp4. 
+
 DINOv3 ConvNeXt-Tiny backbone, FPN heads, 480x480 input, exported to ONNX for
 Unity/Sentis.
 
