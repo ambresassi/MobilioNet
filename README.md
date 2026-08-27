@@ -2,10 +2,11 @@
 
 A model that predicts **semantic segmentation and depth from one RGB frame**, in
 a single forward pass, small enough to run on a phone. It was built for an
-assistive navigation app: it tells you which parts of the scene are safe to walk
-on, and how far away things are.
+assistive navigation app: it marks which parts of the scene are safe to walk
+on, and estimates how far away things are.
 
-A demonstration video of MobilioNet in the navigation app is in the repository under : MobilioNet demonstration video 480.mp4. 
+A demonstration video of MobilioNet running in the navigation app is in this
+repository: `MobilioNet_demonstration_video_480_compressed.mp4`.
 
 DINOv3 ConvNeXt-Tiny backbone, FPN heads, 480x480 input, exported to ONNX for
 Unity/Sentis.
@@ -42,8 +43,8 @@ In figures and tables, the class called `obstacle` in the code is written
 
 ## There are no weights here
 
-You have to train the models yourself. That takes about 7 hours of GPU time for
-MobilioNet-B and about 8 for MobilioNet-D.
+The models have to be trained locally. That takes about 7 hours of GPU time
+for MobilioNet-B and about 8 for MobilioNet-D.
 
 The reason is licensing. Both models are fine-tuned from Meta's DINOv3 weights,
 which makes them derivative works under the DINOv3 License. 
@@ -63,7 +64,7 @@ pip install -r requirements.txt
 **2. The backbone**
 
 Meta gates the DINOv3 weights behind a form. Run the script with no arguments
-and it tells you what to do:
+and it prints the procedure:
 
 ```bash
 scripts/fetch_backbone.sh
@@ -72,7 +73,7 @@ scripts/fetch_backbone.sh
 
 **3. Datasets**
 
-Edit these paths to point at your copies:
+Edit these paths to point at the local copies:
 
 | path | file | needed for |
 |---|---|---|
@@ -82,7 +83,7 @@ Edit these paths to point at your copies:
 
 Train and test splits are read from `SANPO_ROOT/_meta/*/splits/*.txt`. Nothing
 else needs configuring: the paths to the backbone and to DINOv3 are worked out
-from where this repository sits, so you can move or rename it.
+from where this repository sits, so it can be moved or renamed freely.
 
 ## Training
 
@@ -101,7 +102,7 @@ scripts/train_MobilioNet-D.sh     # 2.5 h, also exports the ONNX
 
 MobilioNet-D does not train from scratch. It starts from a Mapillary
 segmentation pretrain, so the first script has to finish before the second will
-run. The second one stops with instructions if you forget.
+run. The second one stops with instructions if that step is missing.
 
 These are plain shell scripts, not job files. The published results came from one A100 with 8 CPU cores and 32 GB of
 RAM.
@@ -110,7 +111,7 @@ If a run dies partway, restart it with `--resume <run-dir>/latest.pt` added to
 that command. A stage that already finished exits straight away, so re-running a
 whole script is safe.
 
-## Checking your results
+## Checking the results
 
 Compare against `results/`. The published models scored:
 
@@ -160,8 +161,8 @@ them. `export/` and `evaluation/` handle.
 
 - `third_party/dinov3/` belongs to Meta and is under the DINOv3 License, which
   is not an open-source license.
-- Any checkpoint you train is a derivative of the DINOv3 weights. If you share
-  one, Meta's license goes with it.
+- Any checkpoint trained with this code is a derivative of the DINOv3 weights.
+  Redistributing one carries Meta's license with it.
 
 Tag `v1.0.0` is the code that produced the numbers above. Later commits on
 `main` may not.

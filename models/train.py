@@ -32,8 +32,8 @@ from viz.plot_utils import save_qualitative, save_curves
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
-# SANPO lives outside the repo. The DINOv3 clone and its pretrained weights live
-# inside it, so both are derived from PROJECT_ROOT and the repo stays movable.
+# SANPO lives outside the repo. DINOv3 lives inside it, so its paths are
+# derived from PROJECT_ROOT and the repo can be moved.
 SANPO_ROOT = Path("/n/holylabs/pslade_lab/Lab/asassi/sanpo")
 REPO_DIR = str(PROJECT_ROOT / "third_party/dinov3")
 WEIGHTS_PATH = str(PROJECT_ROOT / "checkpoints/backbone/dinov3_convnext_tiny_pretrain_lvd1689m-21b726bb.pth")
@@ -172,7 +172,7 @@ class FPNSegHead(nn.Module):
         self.laterals = nn.ModuleList(
             [nn.Conv2d(c, out_channels, kernel_size=1) for c in in_channels]
         )
-        # 3x3 smoothing conv after merging (FPN trick to reduce aliasing)
+        # 3x3 conv after merging, to smooth out aliasing
         self.smooth = nn.Conv2d(out_channels, out_channels, kernel_size=3, padding=1)
         # final classifier
         self.classifier = nn.Conv2d(out_channels, num_classes, kernel_size=1)
@@ -188,7 +188,7 @@ class FPNSegHead(nn.Module):
         p1 = c1 + F.interpolate(p2, size=c1.shape[-2:], mode="bilinear", align_corners=False)
         p0 = c0 + F.interpolate(p1, size=c0.shape[-2:], mode="bilinear", align_corners=False)
 
-        # Smooth + classify at highest resolution (stage 0 = 120x120 for 480 input)
+        # Smooth and classify at the finest stage: 120x120 for a 480 input
         return self.classifier(self.smooth(p0))
 
 
@@ -219,15 +219,14 @@ class FPNDepthHead(nn.Module):
 
 # ================== Main ==================
 
-# Defaults. --val-every, --max-steps and --lr override theirs from the CLI.
+# Defaults; --val-every, --max-steps and --lr override them.
 VAL_EVERY = 1000
 LOG_EVERY = 200
 N_VAL_SUBSET = 3000
 TRAIN_BATCH_SIZE = 16
 VAL_BATCH_SIZE = 32     # val has no grads, so it fits a larger batch
 
-# Per-stage backbone LR, deepest unfrozen stage first (index 0 = deepest).
-# Each shallower stage gets a smaller LR; extend the list for a deeper backbone.
+# Backbone learning rates, deepest stage first. Shallower stages learn slower.
 BACKBONE_STAGE_LRS = [1e-5, 5e-6, 2.5e-6, 1.25e-6]
 
 
@@ -334,8 +333,7 @@ def main():
         parser.error(f"--add-mapillary / --train-data mapillary requires --taxonomy in {MAPILLARY_TAXONOMIES}")
 
     # ----------- Seeding (opt-in, see --seed) -----------
-    # loader_generator stays None when unseeded so DataLoader keeps its default
-    # global-RNG behaviour and nothing about existing runs changes.
+    # Left as None when unseeded, so DataLoader keeps its usual behaviour.
     loader_generator = None
     if args.seed is not None:
         random.seed(args.seed)
@@ -352,9 +350,8 @@ def main():
     NUM_CLASSES = len(class_names)
 
     # ----------- Post-hoc merge for checkpoint selection (see --remap-to) -----------
-    # REMAP is None when scoring natively; otherwise validation argmaxes over the
-    # native classes and merges afterwards, and SCORE_CLASS_NAMES / SCORE_NUM_CLASSES
-    # are the taxonomy every reported mIoU lives in.
+    # None means score in the model's own taxonomy. Otherwise validation takes
+    # the argmax first, then merges classes, and reports in that taxonomy.
     if args.remap_to is None or args.remap_to == args.taxonomy:
         REMAP = None
         SCORE_CLASS_NAMES, SCORE_NUM_CLASSES = class_names, NUM_CLASSES
@@ -367,7 +364,7 @@ def main():
               f"checkpoint selection uses the REMAPPED mIoU.")
 
     # ----------- Datasets and dataloaders -----------
-    # Train on the 116 real chest-train sessions, validate on the 30 chest-test ones.
+    # 116 real chest sessions to train on, 30 chest-test ones to validate on.
     real_train_roots = load_session_roots(
         SANPO_ROOT / "_meta/real/splits/train_session_ids_chest.txt",
         SANPO_ROOT / "real")
@@ -376,10 +373,8 @@ def main():
         SANPO_ROOT / "_meta/synthetic/splits/train_session_ids_chest.txt",
         SANPO_ROOT / "synthetic")
 
-    # Cap the synthetic sessions at a fraction of the REAL session count, which
-    # is what makes a mixed real+synth batch land near 30% synthetic. That ratio
-    # is meaningless on the --train-data synth path (no real data to balance
-    # against), where the cap would starve the pretrain — hence --synth-frac 0.
+    # Keep synthetic sessions to a fraction of the real ones, so mixed batches
+    # land near 30% synthetic. Pass --synth-frac 0 to use them all.
     random.Random(0).shuffle(synth_train_roots)
     if args.synth_frac > 0:
         n_synth = int(len(real_train_roots) * args.synth_frac)
@@ -398,7 +393,7 @@ def main():
             chosen_roots = real_train_roots
             train_cameras = ("camera_chest",)
 
-        # Auxiliary head-camera (ZED-M) sessions — TRAIN ONLY, eval stays chest.
+        # Extra head-camera sessions. Training only; validation stays chest.
         if args.add_head:
             head_train_roots = load_session_roots(
                 SANPO_ROOT / "_meta/real/splits/train_session_ids_head.txt",
@@ -420,7 +415,7 @@ def main():
     MAPILLARY_ROOT = Path("/n/holylabs/pslade_lab/Lab/asassi/mapillary_vistas")
     NYU_DEPTH_ROOT = Path("/n/holylabs/pslade_lab/Lab/asassi/nyu_depth_v2/extracted")
 
-    # --train-data mapillary implies Mapillary is the (sole) training set, same as --add-mapillary
+    # --train-data mapillary means Mapillary only, and implies --add-mapillary.
     USE_MAPILLARY = args.add_mapillary or args.train_data == "mapillary"
     if USE_MAPILLARY:
         map_train = MapillaryDataset(
@@ -437,7 +432,7 @@ def main():
     N_TRAIN_SUBSET = len(map_train) if args.train_data == "mapillary" else len(train_full)
 
     if args.train_data == "mapillary":
-        # No SANPO val in this mode — validation is Mapillary-val only (see map_val below).
+        # No SANPO validation here; map_val below is the only one.
         train_dataset = map_train
     else:
         val_full = SanpoDataset(
@@ -472,9 +467,8 @@ def main():
                   f"(SANPO {n_sanpo} + Mapillary {n_map_total} = {n_map} x{repeats}, "
                   f"ratio SANPO:Mapillary = {n_sanpo / n_map_total:.2f}:1)")
 
-        # NYUv2 depth-only auxiliary data (mirror of --add-mapillary, for the depth head).
-        # No-op for --task seg: NYU seg is all-ignore, so it would only waste compute and
-        # risk an all-ignore-seg batch — skip it entirely there.
+        # Extra depth data from NYUv2. Its segmentation is all-ignore, so it is
+        # useless for --task seg and skipped there.
         if args.add_depth_aux and args.task != "seg":
             nyu_train = NYUv2DepthDataset(
                 root=NYU_DEPTH_ROOT,
@@ -483,7 +477,7 @@ def main():
                 augment=True,
             )
             n_nyu = len(nyu_train)
-            # Auto-balance to ~SANPO:NYU = 1:1 by default; else use the explicit repeat.
+    # Repeat NYU until it roughly matches SANPO in size.
             nyu_repeats = args.depth_aux_repeat if args.depth_aux_repeat > 0 \
                 else max(1, round(n_sanpo_subset / n_nyu))
             train_dataset = ConcatDataset([train_dataset] + [nyu_train] * nyu_repeats)
@@ -580,8 +574,7 @@ def main():
             "taxonomy": args.taxonomy,
             "num_classes": NUM_CLASSES,
             "class_names": class_names,
-            # Scoring taxonomy: what val_mIoU / best.pt / best_combined.pt are in.
-            # Equal to the native taxonomy unless --remap-to merged after argmax.
+            # Which taxonomy the reported mIoU and the checkpoints are scored in.
             "remap_to": args.remap_to,
             "score_taxonomy": args.remap_to or args.taxonomy,
             "score_class_names": SCORE_CLASS_NAMES,
@@ -602,12 +595,8 @@ def main():
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
-    # torch.hub runs third_party/dinov3/hubconf.py, which does
-    # `from dinov3.hub.backbones import ...`. PROJECT_ROOT is on sys.path (see the
-    # top of this file), so `dinov3` would resolve to whatever sits at the repo
-    # root instead of the inner package. Drop PROJECT_ROOT, put REPO_DIR first,
-    # evict any half-imported dinov3 module, then restore sys.path. This avoids
-    # having to pip-install the DINOv3 package.
+    # `import dinov3` would find the repo folder instead of the package inside
+    # it. Put REPO_DIR first on sys.path, clear any stale import, restore after.
     _orig_path = list(sys.path)
     sys.path = [p for p in sys.path
                 if Path(p).resolve() != PROJECT_ROOT]
@@ -637,7 +626,7 @@ def main():
     unfrozen_idxs = list(range(num_stages - n_unfreeze, num_stages))  # absolute stage indices, shallow→deep
     print(f"→ Unfreezing last {n_unfreeze} of {num_stages} backbone stages: {unfrozen_idxs}")
 
-    # Freeze everything, then re-enable and re-train() only the last n stages.
+    # Freeze everything, then unfreeze the last n stages.
     backbone.eval()
     for param in backbone.parameters():
         param.requires_grad = False
@@ -660,7 +649,7 @@ def main():
         depth_head = nn.Conv2d(768, 1, kernel_size=1).to(device)
 
     # ----------- Head architecture sanity -----------
-    # FPNDepthHead hides its output conv behind .classifier; the legacy head IS the conv.
+    # The FPN head wraps its output conv; the 1x1 head is the conv.
     _depth_out = depth_head.classifier if hasattr(depth_head, "laterals") else depth_head
     assert _depth_out.out_channels == 1, \
         f"depth head output channels {_depth_out.out_channels} != 1"
@@ -672,18 +661,16 @@ def main():
     ema_head       = AveragedModel(head,       avg_fn=ema_avg)
     ema_depth_head = AveragedModel(depth_head, avg_fn=ema_avg)
 
-    # Learnable log-variance for each task (Kendall & Gal MTL)
+    # One learnable log-variance per task, for the MTL loss below.
     log_s_seg   = nn.Parameter(torch.zeros((), device=device))
     log_s_depth = nn.Parameter(torch.zeros((), device=device))
 
     # ----------- Loss functions -----------
-    # Kept for reference / quick A-B against Lovasz; the training loop below uses
-    # lovasz_softmax for segmentation and masked_l1_loss for depth.
+    # Unused: training uses lovasz_softmax and masked_l1_loss. Kept for A/B tests.
     loss_fn = nn.CrossEntropyLoss(ignore_index=255)
 
     # ----------- Optimizer -----------
-    # Per-stage param groups: deepest unfrozen stage gets the highest LR (BACKBONE_STAGE_LRS[0]),
-    # each shallower stage a smaller one.
+    # One param group per unfrozen stage. The deepest gets the highest LR.
     backbone_param_groups = []
     backbone_params = []   # flat list, for grad clipping
     for d, i in enumerate(reversed(unfrozen_idxs)):   # d=0 → deepest unfrozen stage
@@ -717,8 +704,7 @@ def main():
     scheduler = SequentialLR(optimizer, schedulers=[warmup, cosine], milestones=[500])
 
     # ----------- Plotting setup -----------
-    # Three fixed train + three fixed val frames (first / middle / last), re-rendered
-    # at every validation so the qualitative panels are comparable across steps.
+    # Six fixed frames, redrawn at every validation so the panels are comparable.
     if args.train_data == "mapillary":
         viz_samples = (
         [train_dataset[i] for i in [0, len(train_dataset)//2, len(train_dataset)-1]]  # train
@@ -741,8 +727,7 @@ def main():
         })
 
     if REMAP is not None:
-        # val_mIoU stays the SELECTION metric (remapped); the native-taxonomy
-        # mIoU is logged alongside it for the training curves.
+        # val_mIoU stays the selection metric; this one is just for the curves.
         history.update({"val_mIoU_native": []})
 
     # ----------- Validation function -----------
@@ -750,7 +735,7 @@ def main():
         backbone.eval()
         head.eval(); depth_head.eval()
         iou_meter = IoUMeter(num_classes=NUM_CLASSES, ignore_index=255)
-        # Second meter in the deployment taxonomy, fed by the post-hoc merge.
+        # A second meter, scoring in the merged taxonomy.
         iou_meter_remap = None if REMAP is None else \
             IoUMeter(num_classes=SCORE_NUM_CLASSES, ignore_index=255)
         n_unmappable = 0
@@ -764,15 +749,12 @@ def main():
                 depth = batch["depth"].to(device)
                 depth_valid = batch["depth_valid"].to(device)
 
-                # Validation runs the EMA weights, not the live ones — that is what
-                # export/ ships and what the reported metrics refer to.
+                # Validate the EMA weights, since those are the ones exported.
                 feats = ema_backbone.module.get_intermediate_layers(
                 img, n=[0,1,2,3], reshape=True, return_class_token=False, norm=True)
                 seg_logits = F.interpolate(ema_head(feats), size=seg.shape[-2:],
                            mode="bilinear", align_corners=False)
-                # FPNDepthHead fuses all stages -> takes feats; the legacy 1x1 conv
-                # takes feats[3] only. Duck-type on the FPN head's `laterals` attr
-                # (same idiom as viz/plot_utils.py and the eval scripts).
+                # The FPN depth head takes all stages, the 1x1 conv only the last.
                 _edh = ema_depth_head.module
                 depth_pred = F.interpolate(
                            _edh(feats) if hasattr(_edh, "laterals") else _edh(feats[3]),
@@ -787,9 +769,8 @@ def main():
                 rv["n"]     += 1
                 iou_meter.update(seg_logits.argmax(dim=1), seg)
                 if iou_meter_remap is not None:
-                    # Merge AFTER argmax, then score against the same GT merged
-                    # through the same LUT -> directly comparable to a model
-                    # supervised on that merged taxonomy from the start.
+                    # Merge after the argmax, and score against the same merge of
+                    # the ground truth, so both sides went through one LUT.
                     pred_r, n_unmap = remap_prediction(seg_logits, REMAP)
                     iou_meter_remap.update(pred_r, remap_target(seg, REMAP))
                     n_unmappable += int(n_unmap.item())
@@ -815,8 +796,7 @@ def main():
         print(f"  [val @ step {step}] mtl={rv['mtl']/n:.4f}  seg={rv['seg']/n:.4f}  "
               f"depth={rv['depth']/n:.4f}  mIoU={miou:.3f}  AbsRel={abs_rel:.3f}  δ<1.25={delta_1:.3f}"
               + extra)
-        # mIoU and delta<1.25 only: those are the two SANPO headline metrics, and
-        # the only ones checkpoint selection reads. AbsRel is logged, not returned.
+        # Only the two metrics checkpoint selection uses. AbsRel is just logged.
         return miou, delta_1
 
     def validate_mapillary(step):
@@ -855,7 +835,7 @@ def main():
     head.train(); depth_head.train()
     running = {"mtl": 0., "seg": 0., "depth": 0., "n": 0}   # summed over LOG_EVERY steps
 
-    # -1 so the first validation always beats them.
+    # -1 so the first validation always wins.
     best_miou = -1
     best_delta = -1
     best_combined = -1   # 2*mIoU + delta_1: the seg-weighted joint score
@@ -888,9 +868,8 @@ def main():
             "log_s_depth": log_s_depth.detach().cpu(),
         }, path)
 
-    # --resume continues a run exactly (optimizer, scheduler, step, history);
-    # --finetune-from starts a NEW run from another run's weights. --resume wins
-    # if both are passed, so a requeued two-stage job picks up where it stopped.
+    # --resume picks a run back up exactly where it stopped. --finetune-from
+    # starts a new run from another one's weights. --resume wins if both are set.
     start_step = 1
     if args.resume:
         ckpt = torch.load(args.resume, map_location=device, weights_only=False)
@@ -920,10 +899,8 @@ def main():
         # Weights only — NOT optimizer, scheduler, step or history.
         ckpt = torch.load(args.finetune_from, map_location=device, weights_only=False)
         if args.reset_seg_head:
-            # Backbone (+ depth head) transfer only. Required when the checkpoint's
-            # head has a different class count than --taxonomy, and used
-            # deliberately in the matching arm of a taxonomy ablation so both arms
-            # start their seg head from the same (fresh) place.
+            # Transfer the backbone only. Needed when the checkpoint's head has a
+            # different number of classes than --taxonomy.
             print("  → --reset-seg-head: seg head + its EMA keep their fresh init "
                   "(checkpoint head_state / ema_head_state ignored)")
         else:
@@ -931,13 +908,8 @@ def main():
         try:
             depth_head.load_state_dict(ckpt["depth_head_state"])
         except RuntimeError as e:
-            # depth_head is never in the optimizer during a seg-only pretrain stage
-            # (see task=="seg" param groups above), so a --finetune-from checkpoint
-            # coming from that stage carries an untrained depth_head. An
-            # architecture mismatch here (e.g. finetuning a new FPNDepthHead run
-            # from a pre-FPNDepthHead pretrain checkpoint) just means those
-            # never-trained weights can't be reused -- keep depth_head's fresh
-            # init instead of crashing.
+            # A seg-only pretrain never trains its depth head, so a mismatch here
+            # costs nothing. Keep the fresh init rather than crash.
             print(f"  ⚠ depth_head_state incompatible with current depth head "
                   f"architecture (ckpt predates it?) — keeping fresh init:\n    {e}")
         for i in unfrozen_idxs:
@@ -952,9 +924,7 @@ def main():
         try:
             ema_depth_head.load_state_dict(ckpt["ema_depth_head_state"])
         except RuntimeError as e:
-            # Same reasoning as the raw depth_head load above -- an incompatible
-            # EMA depth head just means those never-trained weights don't carry
-            # over; ema_depth_head keeps tracking the fresh-init depth_head instead.
+            # Same as above: nothing worth carrying over, so keep the fresh init.
             print(f"  ⚠ ema_depth_head_state incompatible with current depth head "
                   f"architecture (ckpt predates it?) — keeping fresh init:\n    {e}")
         if "log_s_seg" in ckpt:
@@ -963,7 +933,7 @@ def main():
         print(f"→ Finetuning from {args.finetune_from} (fresh optimizer/scheduler/step)")
 
     # --- Training loop ---
-    # A batch is {image, seg, depth, depth_valid}; see dataset/dataloader.py.
+    # A batch is {image, seg, depth, depth_valid}. See dataset/dataloader.py.
     for step in range(start_step, args.max_steps + 1):
         batch = next(train_iter)
         img = batch["image"].to(device)
@@ -982,10 +952,9 @@ def main():
                            size=depth.shape[-2:],
                                    mode="bilinear", align_corners=False)
 
-        # Guard the all-ignore-seg batch: a batch composed entirely of NYU depth-aux
-        # samples (seg all 255) makes lovasz_softmax return an empty [0, C] tensor rather
-        # than a scalar 0, which then breaks loss.backward() and the .item() logging below.
-        # Fall back to a scalar 0 so only the depth loss drives such (rare) steps.
+        # A batch of NYU-only samples has no labelled pixel at all, and
+        # lovasz_softmax returns an empty tensor there instead of a scalar.
+        # Fall back to 0 so only the depth loss drives that step.
         if (seg != 255).any():
             seg_loss = lovasz_softmax(F.softmax(seg_logits, dim=1), seg, ignore=255)
         else:
@@ -997,9 +966,9 @@ def main():
         elif args.task == "depth":
             loss = depth_loss
         else:
-            # Kendall & Gal uncertainty weighting (arxiv 1705.07115): the two
-            # log-variances are learned, so the seg/depth balance is not a fixed
-            # hyperparameter. sigma_seg / sigma_depth are logged every LOG_EVERY.
+            # Kendall & Gal uncertainty weighting (arxiv 1705.07115). The two
+            # log-variances are learned, so the seg/depth balance is not tuned by
+            # hand. sigma_seg and sigma_depth are logged as they move.
             loss = (torch.exp(-log_s_seg) * seg_loss   + 0.5 * log_s_seg + torch.exp(-log_s_depth) * depth_loss + 0.5 * log_s_depth)
 
         optimizer.zero_grad()
@@ -1040,7 +1009,7 @@ def main():
             print(f"step {step:5d} | mtl={running['mtl']/n:.4f}  "
                   f"seg={running['seg']/n:.4f}  depth={running['depth']/n:.4f}")
             running = {"mtl": 0., "seg": 0., "depth": 0., "n": 0}
-            # Convert log-variance → σ for readability
+            # log-variance -> sigma, easier to read
             history["sigma_seg"].append(torch.exp(0.5 * log_s_seg).item())
             history["sigma_depth"].append(torch.exp(0.5 * log_s_depth).item())
             print(f"          σ_seg={history['sigma_seg'][-1]:.3f}  σ_depth={history['sigma_depth'][-1]:.3f}")
@@ -1048,7 +1017,7 @@ def main():
         # --- Validation and checkpointing ---
         if step % args.val_every == 0:
             if args.train_data == "mapillary":
-                # No SANPO val in this mode — Mapillary val mIoU drives best.pt directly.
+                # Mapillary val mIoU picks best.pt directly here.
                 miou = validate_mapillary(step)
                 if SAVE:
                     save_qualitative(viz_samples, ema_backbone.module, ema_head.module, ema_depth_head.module,
@@ -1071,9 +1040,8 @@ def main():
                 if delta_1 > best_delta:
                     best_delta = delta_1
                     save_ckpt(run_dir / "best_depth.pt")
-                # Joint pick: near-peak mIoU at a point where depth has converged.
-                # Weight 2 on mIoU because delta<1.25 saturates near 0.93 and would
-                # otherwise contribute almost no discrimination between steps.
+                # A joint score. mIoU is weighted 2x because delta<1.25 saturates
+                # near 0.93 and would barely separate one step from another.
                 combined = 2 * miou + delta_1
                 if combined > best_combined:
                     best_combined = combined

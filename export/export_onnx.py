@@ -11,9 +11,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-# Reuse the EXACT head definitions + paths from the training code so there is
-# zero risk of an architecture mismatch. (Importing models.train is safe: main() is
-# guarded by __main__, so nothing runs on import.)
+# Import the heads from the training code, so the architecture can't drift.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from models.train import (FPNSegHead, Conv1x1SegHead, FPNDepthHead,
@@ -105,13 +103,12 @@ class ExportModel(nn.Module):
         self.out_size = out_size  # (H, W)
 
     def forward(self, x):
-        # Same call as training/validation: 4 intermediate stages, normed, reshaped to BCHW.
+        # Same call as training: four stages, normed, as BCHW.
         feats = self.backbone.get_intermediate_layers(
             x, n=[0, 1, 2, 3], reshape=True, return_class_token=False, norm=True)
         seg = self.seg_head(feats)
         seg = F.interpolate(seg, size=self.out_size, mode="bilinear", align_corners=False)
-        # FPNDepthHead fuses all 4 stages -> needs the full feats list; the legacy
-        # plain nn.Conv2d depth head still takes feats[3] only. Duck-type on `laterals`.
+        # The FPN depth head takes all four stages, the 1x1 conv only the last.
         depth = self.depth_head(feats) if hasattr(self.depth_head, "laterals") else self.depth_head(feats[3])
         depth = F.interpolate(depth, size=self.out_size, mode="bilinear", align_corners=False)
         return seg, depth
@@ -140,7 +137,7 @@ def main():
     seg_head = build_seg_head(ckpt, device, num_classes=args.num_classes, seg_head=args.seg_head)
     depth_head = build_depth_head(ckpt, device)
 
-    # --- EMA weights: what validation scored, so what the metrics describe ---
+    # Load the EMA weights, since those are the ones validation scored.
     backbone.load_state_dict(strip_ema(ckpt["ema_backbone_state"]))
     seg_head.load_state_dict(strip_ema(ckpt["ema_head_state"]))
     depth_head.load_state_dict(strip_ema(ckpt["ema_depth_head_state"]))
@@ -168,7 +165,7 @@ def main():
     )
     print(f"Exported -> {args.out}")
 
-    # --- Smoke test: the graph is valid and matches PyTorch numerically ---
+    # --- Check the graph is valid and still matches PyTorch ---
     try:
         import onnx
         onnx.checker.check_model(onnx.load(args.out))
@@ -182,7 +179,7 @@ def main():
         sess = ort.InferenceSession(args.out, providers=["CPUExecutionProvider"])
         outs = sess.run(None, {"image": dummy.numpy()})
         print(f"onnxruntime output shapes  seg={outs[0].shape}  depth={outs[1].shape}")
-        # Parity check. Anything above ~1e-3 means the export changed the model.
+        # Above ~1e-3 means the export changed the model.
         d_seg = np.abs(outs[0] - seg_ref.numpy()).max()
         d_depth = np.abs(outs[1] - depth_ref.numpy()).max()
         print(f"max|PyTorch-ONNX|  seg={d_seg:.2e}  depth={d_depth:.2e}  "

@@ -10,6 +10,6 @@ logs/
 # regenerable caches
 data/rare_class_cache/
 
-# large binaries — tracked with git-lfs or fetched separately (see README)
+# large binaries 
 checkpoints/
 weights_and_models/

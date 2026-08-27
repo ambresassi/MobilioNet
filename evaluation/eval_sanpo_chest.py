@@ -75,10 +75,8 @@ class_names, _, _ = get_taxonomy(args.taxonomy)
 NUM_CLASSES = len(class_names)          # model's native output channels
 
 # ----- Post-hoc merge (see --remap-to) -----------------------------------
-# REMAP is None when scoring natively. Otherwise CLASS_NAMES / SCORE_CLASSES are
-# the TARGET taxonomy: predictions are argmaxed natively then merged, and GT is
-# merged through the identical LUT, so nothing below needs to know which arm of
-# the ablation it is scoring.
+# None means score in the model's own taxonomy. Otherwise predictions are
+# argmaxed first then merged, and the ground truth goes through the same LUT.
 if args.remap_to is None or args.remap_to == args.taxonomy:
     REMAP = None
     SCORE_TAXONOMY = args.taxonomy
@@ -91,9 +89,8 @@ else:
           f"-> '{args.remap_to}' ({len(CLASS_NAMES)} classes) AFTER argmax")
 SCORE_CLASSES = len(CLASS_NAMES)
 
-# Resolve the obstacle class index by name (don't hardcode the integer).
-# Resolved in the SCORING taxonomy: with --remap-to, the obstacle depth bin is
-# taken on merged GT obstacle pixels, matching the directly-supervised arm.
+# Look the obstacle class up by name rather than hardcoding its index, and do
+# it in whichever taxonomy is being scored.
 obstacle_matches = [i for i, n in enumerate(CLASS_NAMES)
                     if n.lower().startswith(args.obstacle_name.lower())]
 assert len(obstacle_matches) == 1, (
@@ -104,7 +101,7 @@ OBSTACLE_IDX = obstacle_matches[0]
 print(f"→ Obstacle class: '{CLASS_NAMES[OBSTACLE_IDX]}' (index {OBSTACLE_IDX})")
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
-# Fixed 480x480 input -> let cuDNN pick the fastest conv algo once.
+# Input size never changes, so let cuDNN pick its fastest algorithm once.
 torch.backends.cudnn.benchmark = True
 
 ckpt = torch.load(args.ckpt, map_location=device, weights_only=False)
@@ -112,11 +109,8 @@ backbone = build_backbone(device).eval()
 head = build_seg_head(ckpt, device, num_classes=NUM_CLASSES)
 depth_head = build_depth_head(ckpt, device)
 
-# -----------------------------------------------------------------------------
-# Load EMA weights — these are the deployment weights that produced best_miou
-# (0.7606) and match the exported ONNX. EMA wraps each module, so we load via
-# AveragedModel and take .module (backbone, seg head, AND depth head).
-# -----------------------------------------------------------------------------
+# Load the EMA weights: those are what gets exported. AveragedModel wraps each
+# module, so load through it and take .module.
 ema_head = AveragedModel(head)
 ema_head.load_state_dict(ckpt["ema_head_state"])
 head = ema_head.module
@@ -137,7 +131,7 @@ print(f"\nCheckpoint step:   {ckpt.get('step', 'unknown')}")
 print(f"Checkpoint best_miou (logged during training): {ckpt.get('best_miou', 'not stored')}")
 print(f"Checkpoint best_delta (logged during training): {ckpt.get('best_delta', 'not stored')}")
 
-# val data helpers (same as classes_diagnose.py)
+# validation data helpers
 def load_roots(split_file, root):
     return [root / l.strip() for l in open(split_file) if (root / l.strip()).exists()]
 
@@ -180,8 +174,7 @@ if __name__ == '__main__':
         val_ds = val_full
         print(f"→ Evaluating on full set ({len(val_full)} samples)")
 
-    # I/O-bound eval -> parallelize the dataloader. pin_memory + persistent_workers
-    # + prefetch keep the GPU fed. Allocate at least --num-workers cores.
+    # This eval waits on disk, not the GPU. Give it as many cores as workers.
     val_loader = DataLoader(
         val_ds, batch_size=args.batch_size,
         num_workers=args.num_workers, pin_memory=True,
@@ -191,14 +184,13 @@ if __name__ == '__main__':
     n_batches = len(val_loader)
 
     iou_meter = IoUMeter(num_classes=SCORE_CLASSES, ignore_index=255)
-    # Native-taxonomy IoU, kept alongside when remapping: it is the "what did the
-    # fine-grained model actually learn" number, not the comparison metric.
+    # IoU in the model's own taxonomy. Informative, but not the number to compare.
     iou_meter_native = None if REMAP is None else \
         IoUMeter(num_classes=NUM_CLASSES, ignore_index=255)
     depth_meter_full = DepthMeter()      # full map, all classes  -> reproduces the ~0.938 baseline
     depth_meter_obstacle = DepthMeter()  # obstacle pixels only, [min,max] m -> SANPO Table 5 comparison
 
-    # Accumulate obstacle pixel count on-device to avoid a CUDA sync every batch.
+    # Count on the GPU, so there is no sync every batch.
     n_obstacle_px_t = torch.zeros((), device=device, dtype=torch.long)
     n_unmappable_t = torch.zeros((), device=device, dtype=torch.long)
 
@@ -227,14 +219,13 @@ if __name__ == '__main__':
                                        size=depth.shape[-2:],
                                        mode="bilinear", align_corners=False)
 
-            # --- segmentation IoU (also fills iou_meter.confusion) ---
+            # --- segmentation IoU, which also fills the confusion matrix ---
             if REMAP is None:
                 seg_score = seg
                 iou_meter.update(seg_logits.argmax(dim=1), seg)
             else:
-                # Merge AFTER argmax; merge GT through the SAME LUT. Everything
-                # downstream (IoU, confusion, obstacle depth bin) is then in the
-                # deployment taxonomy and comparable to the direct-supervision arm.
+                # Merge after the argmax, and merge the ground truth the same
+                # way, so everything below is in the deployment taxonomy.
                 iou_meter_native.update(seg_logits.argmax(dim=1), seg)
                 pred_score, n_unmap = remap_prediction(seg_logits, REMAP)
                 seg_score = remap_target(seg, REMAP)
@@ -244,13 +235,11 @@ if __name__ == '__main__':
             # --- full-map depth delta (all classes) ---
             depth_meter_full.update(depth_pred, depth, depth_valid)
 
-            # --- obstacle-only depth delta within [min_depth, max_depth] ---
-            # obstacle pixels: use GROUND TRUTH obstacle pixels, matching SANPO's
-            # protocol (metric is reported on obstacle-class GT pixels).
+            # --- depth on obstacle pixels only, within [min_depth, max_depth) ---
+            # Ground-truth obstacle pixels, which is what SANPO reports on.
             obstacle_gt = (seg_score == OBSTACLE_IDX).unsqueeze(1)        # [B, 1, H, W] bool
-            # GT depth is now clipped at MAX_DEPTH, so pixels sitting exactly on the cap
-            # mean "10 m or further", not a real 10 m measurement. Strict upper bound
-            # excludes them, keeping this the same <10m bin as the pre-clip runs.
+            # Depth is clipped at 10 m, so a pixel sitting exactly on the cap
+            # means "10 m or more", not a measurement. The strict < drops them.
             in_range = (depth >= args.min_depth) & (depth < args.max_depth)
             obstacle_valid = depth_valid & obstacle_gt & in_range
             depth_meter_obstacle.update(depth_pred, depth, obstacle_valid)
@@ -271,7 +260,7 @@ if __name__ == '__main__':
     print(f"mIoU: {miou:.4f}")
     print("Per-class IoU:")
     for name, iou in zip(CLASS_NAMES, per_class):
-        # NaN-safe bar: a class absent from the eval set (common on head-only) -> NaN IoU
+        # A class absent from the eval set scores NaN, so guard the bar chart.
         bar = "█" * int((0.0 if np.isnan(iou) else iou) * 30)
         print(f"  {name:12s} {iou:.3f}  {bar}")
 
@@ -317,9 +306,8 @@ if __name__ == '__main__':
     for i, name in enumerate(CLASS_NAMES):
         print(f"  {name:12s} recall={cm_recall[i, i]:.3f}   precision={cm_prec[i, i]:.3f}")
 
-    # ---------------- binary safe-vs-rest (derived from the confusion matrix) ----------------
-    # Two readings, because "safe" is ambiguous once crosswalk is its own class:
-    # the safe class alone, and safe + crosswalk (both are surfaces to walk on).
+    # ---------------- safe vs rest, read off the confusion matrix ----------------
+    # Two readings, since crosswalk is also walkable: safe alone, and safe+crosswalk.
     _safe_idx = [i for i, n in enumerate(CLASS_NAMES) if n.lower().startswith("safe")]
     _xwalk_idx = [i for i, n in enumerate(CLASS_NAMES) if n.lower().startswith("crosswalk")]
     binary = {}
@@ -341,11 +329,9 @@ if __name__ == '__main__':
                   f"({'+'.join(v['positive_classes'])} vs rest)")
 
     # ---------------- GT pixel share per class ----------------
-    # Why this matters for the not_safe diagnostic: not_safe folds road/curb/terrain/SKY
-    # into one class. Chest vs head differ a lot in how much of the frame is each of
-    # those. If not_safe's pixel SHARE jumps on head AND its IoU rises with it, the
-    # gap-vs-SANPO is an eval-distribution effect (more easy ground/sky), not a weaker
-    # model. (Caveat: TOTAL not_safe pixels — sky already merged by the LUT.)
+    # not_safe merges road, curb, terrain and sky, and chest and head cameras see
+    # very different amounts of each. If its pixel share and its IoU rise together
+    # between the two, the difference is the scene mix, not the model.
     total_gt = int(cm.sum())
     print("\nGT pixel count / share per class (labelled pixels only):")
     for i, name in enumerate(CLASS_NAMES):
@@ -418,9 +404,8 @@ if __name__ == '__main__':
             },
         },
     }
-    # With --remap-to, also keep the model's own fine-grained numbers. They are
-    # NOT the comparison metric (the two arms don't share a label space there),
-    # but they say what the fine-grained arm actually learned before the merge.
+    # Keep the model's own fine-grained numbers too. Not comparable across
+    # taxonomies, but they show what it learned before the merge.
     if REMAP is not None:
         per_class_nat, miou_nat = iou_meter_native.compute()
         cm_nat = iou_meter_native.confusion

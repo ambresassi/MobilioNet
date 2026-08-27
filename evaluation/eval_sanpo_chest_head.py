@@ -30,7 +30,7 @@ SPLIT_DIR = SANPO_ROOT / "_meta/real/splits"
 parser = argparse.ArgumentParser()
 parser.add_argument("--ckpt", required=True)
 parser.add_argument("--taxonomy", default=None, help="Override taxonomy; default: read from config.json")
-# --- session resolution: default = chest-test UNION head-test ---
+# --- by default, chest-test and head-test combined ---
 parser.add_argument("--sessions", default=None,
                     help="Single session-id txt list. If given, OVERRIDES the chest+head union below.")
 parser.add_argument("--chest-sessions", default=str(SPLIT_DIR / "test_session_ids_chest.txt"),
@@ -70,7 +70,7 @@ class_names, _, _ = get_taxonomy(args.taxonomy)
 NUM_CLASSES = len(class_names)
 CLASS_NAMES = class_names
 
-# Resolve the obstacle class index by name (don't hardcode the integer)
+# Look the obstacle class up by name rather than hardcoding its index.
 obstacle_matches = [i for i, n in enumerate(CLASS_NAMES)
                     if n.lower().startswith(args.obstacle_name.lower())]
 assert len(obstacle_matches) == 1, (
@@ -81,7 +81,7 @@ OBSTACLE_IDX = obstacle_matches[0]
 print(f"→ Obstacle class: '{CLASS_NAMES[OBSTACLE_IDX]}' (index {OBSTACLE_IDX})")
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
-# Fixed 480x480 input -> let cuDNN pick the fastest conv algo once.
+# Input size never changes, so let cuDNN pick its fastest algorithm once.
 torch.backends.cudnn.benchmark = True
 
 backbone = torch.hub.load(
@@ -91,8 +91,8 @@ backbone = torch.hub.load(
 
 ckpt = torch.load(args.ckpt, map_location=device, weights_only=False)
 
-# Rebuild seg head from checkpoint (detect fpn vs conv1x1 by key names)
-# IMPORTANT: must match the head defined in train.py exactly (FPN out_channels=256)
+# Rebuild the seg head from the checkpoint, detecting fpn vs conv1x1 from its
+# key names. It has to match the head in models/train.py exactly.
 if any("laterals" in k for k in ckpt["head_state"]):
     class FPNSegHead(nn.Module):
         def __init__(self, in_channels=(96, 192, 384, 768),
@@ -114,7 +114,7 @@ if any("laterals" in k for k in ckpt["head_state"]):
 
     head = FPNSegHead().to(device)
 else:
-    # Conv1x1SegHead from train.py wraps a Conv2d in .classifier
+    # Conv1x1SegHead wraps its Conv2d in .classifier
     class Conv1x1SegHead(nn.Module):
         def __init__(self, in_channels=768, num_classes=NUM_CLASSES):
             super().__init__()
@@ -123,8 +123,7 @@ else:
             return self.classifier(feats[3])
     head = Conv1x1SegHead().to(device)
 
-# Depth head: auto-detect FPN (120x120, train.py's FPNDepthHead) vs the
-# legacy bare 1x1 conv on stage 3 (768 -> 1), same detection as the seg head above.
+# Same idea for the depth head: FPN at 120x120, or a 1x1 conv on the last stage.
 if any("laterals" in k for k in ckpt["depth_head_state"]):
     class FPNDepthHead(nn.Module):
         def __init__(self, in_channels=(96, 192, 384, 768), out_channels=256):
@@ -147,10 +146,8 @@ if any("laterals" in k for k in ckpt["depth_head_state"]):
 else:
     depth_head = nn.Conv2d(768, 1, kernel_size=1).to(device)
 
-# -----------------------------------------------------------------------------
-# Load EMA weights — these are the deployment weights. EMA wraps each module, so
-# we load via AveragedModel and take .module (backbone, seg head, AND depth head).
-# -----------------------------------------------------------------------------
+# Load the EMA weights: those are what gets exported. AveragedModel wraps each
+# module, so load through it and take .module.
 ema_head = AveragedModel(head)
 ema_head.load_state_dict(ckpt["ema_head_state"])
 head = ema_head.module
@@ -171,7 +168,7 @@ print(f"\nCheckpoint step:   {ckpt.get('step', 'unknown')}")
 print(f"Checkpoint best_miou (logged during training): {ckpt.get('best_miou', 'not stored')}")
 print(f"Checkpoint best_delta (logged during training): {ckpt.get('best_delta', 'not stored')}")
 
-# val data helpers (same as classes_diagnose.py)
+# validation data helpers
 def load_roots(split_file, root):
     return [root / l.strip() for l in open(split_file) if (root / l.strip()).exists()]
 
@@ -196,7 +193,7 @@ def _json_num(x):
 if __name__ == '__main__':
     data_root = Path(args.root) if args.root else SANPO_ROOT / "real"
 
-    # --- resolve session roots: single --sessions OR chest+head UNION ---
+    # --- either one --sessions file, or chest and head combined ---
     if args.sessions:
         split_files = [Path(args.sessions)]
         print(f"→ Sessions (single, override): {args.sessions}")
@@ -275,9 +272,8 @@ if __name__ == '__main__':
             depth_meter_full.update(depth_pred, depth, depth_valid)
 
             obstacle_gt = (seg == OBSTACLE_IDX).unsqueeze(1)
-            # GT depth is now clipped at MAX_DEPTH, so pixels sitting exactly on the cap
-            # mean "10 m or further", not a real 10 m measurement. Strict upper bound
-            # excludes them, keeping this the same <10m bin as the pre-clip runs.
+            # Depth is clipped at 10 m, so a pixel sitting exactly on the cap
+            # means "10 m or more", not a measurement. The strict < drops them.
             in_range = (depth >= args.min_depth) & (depth < args.max_depth)
             obstacle_valid = depth_valid & obstacle_gt & in_range
             depth_meter_obstacle.update(depth_pred, depth, obstacle_valid)
@@ -349,9 +345,9 @@ if __name__ == '__main__':
     print(f"  Obstacle δ<1.25:    <10m = 0.27 | <15m = 0.25 | <80m = 0.20")
     print(f"  (model is capped at 10m, so only the <10m bin is comparable)")
 
-    # ---------------- HEAD-LOADED SANITY CHECK ----------------
-    # If the combined frame count didn't beat a chest-only run, the cluster
-    # dataloader is NOT reading the camera_head subtree -> numbers are chest-only.
+    # ---------------- did the head sessions actually load? ----------------
+    # If the frame count doesn't beat a chest-only run, the head camera folder
+    # was never read and these numbers are chest-only.
     if not args.sessions and "camera_head" in args.cameras:
         print(f"\n[sanity] combined frames = {len(val_ds)}. "
               f"This MUST exceed the chest-only count (~15.3k on the chest test set). "
